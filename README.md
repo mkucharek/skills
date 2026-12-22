@@ -93,6 +93,8 @@ Linear ticket keys such as `ENG-123` in titles and summaries link to Linear once
 
 `/session-prs` opens the pane. It also takes `add <url>`, `remove <url|#n>`, `refresh` and `clear`. A PR you remove stays out until the session opens it or you add it again.
 
+The list is kept with the conversation: `claude --resume` brings it back, reopens the pane and refreshes each PR, `/clear` starts an empty one, and a rewind goes back to the list as it was at that point.
+
 ## writing
 
 Three skills, one per reader. Each points to the others when the reader is not its own.
