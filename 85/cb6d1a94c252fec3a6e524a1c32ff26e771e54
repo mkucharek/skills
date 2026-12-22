@@ -1,0 +1,25 @@
+README.md
+  s_325c747bc2e8b9::t_02567347f7106b 96-97
+mods/session-prs/.claude-plugin/plugin.json
+  s_325c747bc2e8b9::t_74c82698c90969 4
+mods/session-prs/hooks/register.tsx
+  s_325c747bc2e8b9::t_ae8e9d9b6fd924 49-50,125,301,319,363,393-396,412-413,418-419
+mods/session-prs/hooks/resume.test.ts
+  s_325c747bc2e8b9::t_23833afab38e6e 1-57
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "85cb6d1a94c252fec3a6e524a1c32ff26e771e54",
+  "prompts": {},
+  "sessions": {
+    "s_325c747bc2e8b9": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "796893b3-247a-4a7e-a4d1-2b4e18ba0e29",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Maciej Kucharek <qchcio@gmail.com>"
+    }
+  }
+}
