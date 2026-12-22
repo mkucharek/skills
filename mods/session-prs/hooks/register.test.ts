@@ -9,7 +9,7 @@ test('extracts PR URLs once each', () => {
 
 test('summarizes checks with failing names', () => {
   expect(summarizeChecks([]).state).toBe('none')
-  expect(summarizeChecks([{ conclusion: 'SUCCESS' }, { conclusion: 'SKIPPED' }])).toEqual({ state: 'pass', total: 2, running: 0, failing: [] })
+  expect(summarizeChecks([{ conclusion: 'SUCCESS' }, { conclusion: 'SKIPPED' }])).toEqual({ state: 'pass', total: 2, running: 0, failed: 0, failing: [] })
   expect(summarizeChecks([{ conclusion: 'SUCCESS' }, { status: 'IN_PROGRESS' }]).state).toBe('running')
   expect(
     summarizeChecks([
@@ -21,6 +21,7 @@ test('summarizes checks with failing names', () => {
     state: 'fail',
     total: 3,
     running: 1,
+    failed: 2,
     failing: [{ name: 'lint', url: 'https://ci/lint' }, { name: 'codecov', url: undefined }],
   })
 })

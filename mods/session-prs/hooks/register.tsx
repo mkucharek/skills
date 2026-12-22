@@ -5,7 +5,7 @@ import type { Activity, Ci, Pr, SectionKey } from '../types'
 
 const PANE = 'session-prs'
 const REFRESH_MS = 120_000
-const MAX_FAILING_SHOWN = 5
+const MAX_FAILING = 5
 const PR_URL = /https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/pull\/(\d+)/g
 const API_PR = /^\/?repos\/([^/]+\/[^/]+)\/pulls\/(\d+)(\/[\w/]*)?/
 const ACTIVITY_ORDER: Activity[] = ['opened', 'changed', 'reviewed', 'related']
@@ -46,6 +46,8 @@ let config = { linearWorkspace: '', summaries: true }
 // PRs with a summary request in flight, so a refresh does not ask twice.
 const summarizing = new Set<string>()
 
+// Every write of prs and dismissed passes `lasts: 'transcript'`, so a resumed
+// session gets both back. One write without it drops the value from the resume.
 const prs = atom({ plugin: 'session-prs', key: 'prs' } as const, [])
 const dismissed = atom({ plugin: 'session-prs', key: 'dismissed' } as const, [])
 const openSections = atom({ plugin: 'session-prs', key: 'openSections' } as const, {
@@ -76,14 +78,17 @@ export function prUrls(text: string): Pr[] {
 
 export function summarizeChecks(rollup: readonly RollupItem[]): Ci {
   const failing: Ci['failing'] = []
+  let failed = 0
   let running = 0
   for (const c of rollup) {
     const s = (c.conclusion || c.state || c.status || '').toUpperCase()
-    if (FAILED.includes(s)) failing.push({ name: c.name || c.context || 'unnamed check', url: c.detailsUrl || c.targetUrl || undefined })
-    else if (RUNNING.includes(s)) running++
+    if (FAILED.includes(s)) {
+      failed++
+      if (failing.length < MAX_FAILING) failing.push({ name: c.name || c.context || 'unnamed check', url: c.detailsUrl || c.targetUrl || undefined })
+    } else if (RUNNING.includes(s)) running++
   }
-  const state = rollup.length === 0 ? 'none' : failing.length > 0 ? 'fail' : running > 0 ? 'running' : 'pass'
-  return { state, total: rollup.length, running, failing }
+  const state = rollup.length === 0 ? 'none' : failed > 0 ? 'fail' : running > 0 ? 'running' : 'pass'
+  return { state, total: rollup.length, running, failed, failing }
 }
 
 // Text split around Linear ticket keys, each key its own piece.
@@ -120,7 +125,7 @@ async function summarize($: EngineInterface, url: string, prompt: string, hash: 
     const r = await $.model.complete({ model: SUMMARY_MODEL, system: SUMMARY_SYSTEM, prompt, maxTokens: 200, timeoutMs: 30_000 })
     if (!r.isAnswered) return
     const summary = r.text.replace(/\s+/g, ' ').trim()
-    if (summary) await update($, prs, l => l.map(p => (p.url === url ? { ...p, summary, summaryOf: hash } : p)))
+    if (summary) await update($, prs, l => l.map(p => (p.url === url ? { ...p, summary, summaryOf: hash } : p)), { lasts: 'transcript' })
   } finally {
     summarizing.delete(url)
   }
@@ -296,7 +301,7 @@ async function add($: EngineInterface, found: Pr[], activity?: Activity, request
   if (found.length === 0) return []
   const explicit = requested || activity === undefined || activity === 'opened'
   const skip = explicit ? new Set<string>() : new Set(await read($, dismissed))
-  if (explicit) await update($, dismissed, d => d.filter(u => !found.some(p => p.url === u)))
+  if (explicit) await update($, dismissed, d => d.filter(u => !found.some(p => p.url === u)), { lasts: 'transcript' })
   let added = false
   let changed = false
   await update($, prs, list => {
@@ -314,7 +319,7 @@ async function add($: EngineInterface, found: Pr[], activity?: Activity, request
       }
     }
     return next
-  })
+  }, { lasts: 'transcript' })
   if (added) void $.ui.open({ id: PANE, title: 'Session PRs' })
   if (added || changed) void refresh($).catch(() => undefined)
   return found.filter(p => skip.has(p.url))
@@ -349,7 +354,6 @@ async function refresh($: EngineInterface) {
           isDraft: j.isDraft,
           review: j.reviewDecision || undefined,
           ci: summarizeChecks(j.statusCheckRollup ?? []),
-          checkedAt: Date.now(),
         }
         return next
       } catch {
@@ -358,7 +362,7 @@ async function refresh($: EngineInterface) {
     }),
   )
   const byUrl = new Map(results.filter(r => !!r).map(r => [r.url, r]))
-  if (byUrl.size > 0) await update($, prs, l => l.map(p => ({ ...p, ...byUrl.get(p.url) })))
+  if (byUrl.size > 0) await update($, prs, l => l.map(p => ({ ...p, ...byUrl.get(p.url) })), { lasts: 'transcript' })
 }
 
 export const register: Register = (on, options) => {
@@ -388,7 +392,10 @@ export const register: Register = (on, options) => {
       isDeferred: false,
     })
     $.clock.every(REFRESH_MS, () => void refresh($).catch(() => undefined))
-    if ((await read($, prs)).length > 0) void $.ui.open({ id: PANE, title: 'Session PRs' })
+    if ((await read($, prs)).length > 0) {
+      void $.ui.open({ id: PANE, title: 'Session PRs' })
+      void refresh($).catch(() => undefined)
+    }
     return next(e)
   })
 
@@ -404,14 +411,14 @@ export const register: Register = (on, options) => {
     if (verb === 'remove') {
       const n = arg.replace(/^#/, '')
       const gone = (await read($, prs)).filter(p => p.url === arg || String(p.number) === n).map(p => p.url)
-      await update($, dismissed, d => [...new Set([...d, ...gone])])
-      await update($, prs, l => l.filter(p => !gone.includes(p.url)))
+      await update($, dismissed, d => [...new Set([...d, ...gone])], { lasts: 'transcript' })
+      await update($, prs, l => l.filter(p => !gone.includes(p.url)), { lasts: 'transcript' })
       return { text: 'Removed.' }
     }
     if (verb === 'clear') {
       const gone = (await read($, prs)).map(p => p.url)
-      await update($, dismissed, d => [...new Set([...d, ...gone])])
-      await update($, prs, () => [])
+      await update($, dismissed, d => [...new Set([...d, ...gone])], { lasts: 'transcript' })
+      await update($, prs, () => [], { lasts: 'transcript' })
       return { text: 'Cleared.' }
     }
     if (verb === 'refresh') {
@@ -468,12 +475,13 @@ export const register: Register = (on, options) => {
       if (ci.state === 'none') return <Text dimColor>no checks</Text>
       if (ci.state === 'pass') return <Text color="green">✓ checks pass ({ci.total})</Text>
       if (ci.state === 'running') return <Text color="yellow">◌ checks running ({ci.running} of {ci.total})</Text>
-      const shown = ci.failing.slice(0, MAX_FAILING_SHOWN)
-      const more = ci.failing.length - shown.length
+      const failed = ci.failed ?? ci.failing.length
+      const shown = ci.failing.slice(0, MAX_FAILING)
+      const more = failed - shown.length
       return (
         <Box flexDirection="column">
           <Text color="red">
-            ✗ {ci.failing.length} of {ci.total} checks failing{ci.running > 0 ? `, ${ci.running} running` : ''}
+            ✗ {failed} of {ci.total} checks failing{ci.running > 0 ? `, ${ci.running} running` : ''}
           </Text>
           {shown.map(f => (
             <Text wrap="truncate-end">
