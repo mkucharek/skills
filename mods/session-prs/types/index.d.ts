@@ -4,6 +4,10 @@ export type Ci = {
   state: 'pass' | 'fail' | 'running' | 'none'
   total: number
   running: number
+  // How many checks fail, and the first few of them: the list is saved with the
+  // conversation, which bounds its size. `failed` is absent on PRs tracked before
+  // 0.7.1, whose `failing` holds them all.
+  failed?: number
   failing: FailingCheck[]
 }
 
@@ -21,7 +25,6 @@ export type Pr = {
   isDraft?: boolean
   review?: string
   ci?: Ci
-  checkedAt?: number
   // A 1-2 sentence summary of what the PR does, and a hash of the title,
   // body and files it was written from, so an edited PR is summarized again.
   summary?: string

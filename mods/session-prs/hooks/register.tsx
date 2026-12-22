@@ -5,7 +5,7 @@ import type { Activity, Ci, Pr, SectionKey } from '../types'
 
 const PANE = 'session-prs'
 const REFRESH_MS = 120_000
-const MAX_FAILING_SHOWN = 5
+const MAX_FAILING = 5
 const PR_URL = /https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/pull\/(\d+)/g
 const API_PR = /^\/?repos\/([^/]+\/[^/]+)\/pulls\/(\d+)(\/[\w/]*)?/
 const ACTIVITY_ORDER: Activity[] = ['opened', 'changed', 'reviewed', 'related']
@@ -78,14 +78,17 @@ export function prUrls(text: string): Pr[] {
 
 export function summarizeChecks(rollup: readonly RollupItem[]): Ci {
   const failing: Ci['failing'] = []
+  let failed = 0
   let running = 0
   for (const c of rollup) {
     const s = (c.conclusion || c.state || c.status || '').toUpperCase()
-    if (FAILED.includes(s)) failing.push({ name: c.name || c.context || 'unnamed check', url: c.detailsUrl || c.targetUrl || undefined })
-    else if (RUNNING.includes(s)) running++
+    if (FAILED.includes(s)) {
+      failed++
+      if (failing.length < MAX_FAILING) failing.push({ name: c.name || c.context || 'unnamed check', url: c.detailsUrl || c.targetUrl || undefined })
+    } else if (RUNNING.includes(s)) running++
   }
-  const state = rollup.length === 0 ? 'none' : failing.length > 0 ? 'fail' : running > 0 ? 'running' : 'pass'
-  return { state, total: rollup.length, running, failing }
+  const state = rollup.length === 0 ? 'none' : failed > 0 ? 'fail' : running > 0 ? 'running' : 'pass'
+  return { state, total: rollup.length, running, failed, failing }
 }
 
 // Text split around Linear ticket keys, each key its own piece.
@@ -351,7 +354,6 @@ async function refresh($: EngineInterface) {
           isDraft: j.isDraft,
           review: j.reviewDecision || undefined,
           ci: summarizeChecks(j.statusCheckRollup ?? []),
-          checkedAt: Date.now(),
         }
         return next
       } catch {
@@ -473,12 +475,13 @@ export const register: Register = (on, options) => {
       if (ci.state === 'none') return <Text dimColor>no checks</Text>
       if (ci.state === 'pass') return <Text color="green">✓ checks pass ({ci.total})</Text>
       if (ci.state === 'running') return <Text color="yellow">◌ checks running ({ci.running} of {ci.total})</Text>
-      const shown = ci.failing.slice(0, MAX_FAILING_SHOWN)
-      const more = ci.failing.length - shown.length
+      const failed = ci.failed ?? ci.failing.length
+      const shown = ci.failing.slice(0, MAX_FAILING)
+      const more = failed - shown.length
       return (
         <Box flexDirection="column">
           <Text color="red">
-            ✗ {ci.failing.length} of {ci.total} checks failing{ci.running > 0 ? `, ${ci.running} running` : ''}
+            ✗ {failed} of {ci.total} checks failing{ci.running > 0 ? `, ${ci.running} running` : ''}
           </Text>
           {shown.map(f => (
             <Text wrap="truncate-end">

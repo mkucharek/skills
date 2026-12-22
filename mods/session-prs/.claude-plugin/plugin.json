@@ -22,5 +22,6 @@
     "email": "qchcio@gmail.com"
   },
   "types": "./types/index.d.ts",
+  "engines": { "claude-code": ">=2.1.333" },
   "license": "MIT"
 }

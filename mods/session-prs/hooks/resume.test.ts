@@ -1,7 +1,8 @@
-import type { CommandRunInput } from 'claude-code'
+import type { CommandRunInput, RenderPropsOf } from 'claude-code'
 import { expect, test } from 'claude-code/testing'
 
 const COMMAND = {} as CommandRunInput
+const PANE_PROPS = {} as RenderPropsOf['Pane']
 const URL = 'https://github.com/o/r/pull/7'
 
 test('every write of the list and of the removed PRs is kept with the conversation', async ($, on) => {
@@ -30,8 +31,8 @@ test('a session that starts with a list opens the pane and refreshes it', async 
   const opened: string[] = []
   const viewed: string[] = []
   on('session.start', (_$, e) => ({ cwd: e.cwd }))
-  on('command.register', async () => ({ value: undefined }))
-  on('tool.register', async () => ({ value: undefined }))
+  on('command.register', async () => ({ value: { command: 'session-prs' } }))
+  on('tool.register', async () => ({ value: { tool: 'mcp__session-prs__track_pr' } }))
   // Answering would count as a tick of the 2-minute refresh, so it never does.
   on('clock.every', () => new Promise<never>(() => {}))
   on('ui.open', async (_$, e) => {
@@ -54,4 +55,32 @@ test('a session that starts with a list opens the pane and refreshes it', async 
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
   expect(opened).toEqual(['session-prs'])
   expect(viewed).toEqual([URL])
+})
+
+// A kept value holds at most 100,000 characters; a larger write is refused.
+test('hundreds of failing checks per PR still fit in the kept list', async ($, on) => {
+  on('ui.open', async () => ({ value: { isPlaced: true } }))
+  on('model.complete', async () => ({ deny: 'no summaries here' }))
+  const statusCheckRollup = Array.from({ length: 200 }, (_, i) => ({
+    name: `integration-tests-shard-${i}`,
+    conclusion: 'FAILURE',
+    detailsUrl: `https://github.com/o/r/actions/runs/12345678901/job/98765432101?shard=${i}`,
+  }))
+  on('process.run', async () => {
+    const view = { title: 'Many', state: 'OPEN', isDraft: false, statusCheckRollup, body: '', files: [] }
+    return { value: { exitCode: 0, stdout: JSON.stringify(view), stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
+  })
+  const urls = Array.from({ length: 8 }, (_, i) => `https://github.com/o/r/pull/${i + 1}`)
+  await $.command.run({ ...COMMAND, command: 'session-prs', args: `add ${urls.join(' ')}` })
+  await $.command.run({ ...COMMAND, command: 'session-prs', args: 'refresh' })
+  const ui = await $.ui.mount({
+    plugin: 'session-prs',
+    surface: 'terminal',
+    component: 'Pane',
+    requestId: 'session-prs',
+    props: { ...PANE_PROPS, title: 'Session PRs', isFocused: false, bodyColumns: 60 },
+  })
+  expect((await ui.findAll({ type: 'Text', text: /200 of 200 checks failing/ })).length).toBeGreaterThan(0)
+  expect(await ui.find({ type: 'Text', text: /\+195 more/ })).toBeDefined()
+  await ui.unmount()
 })
